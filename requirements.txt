@@ -1,0 +1,8 @@
+# Python 3.12 (Windows)
+mediapipe==1.2.3
+# O mediapipe já instala o opencv-contrib-python; não instale também o opencv-python.
+opencv-contrib-python==5.1.0.95
+numpy==2.5.5
+pillow==13.0.0
+pymupdf==2.1        # abrir apresentações em PDF
+PyAutoGUI==0.9.54   # "Controlar outro programa" (Google Slides, PowerPoint)

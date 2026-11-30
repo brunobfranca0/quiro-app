@@ -1,0 +1,11 @@
+* text=auto
+*.bat text eol=crlf
+*.txt text eol=crlf
+*.py text eol=lf
+*.md text eol=lf
+*.webm binary
+*.jpg binary
+*.png binary
+*.task binary
+*.docx binary
+*.pptx binary

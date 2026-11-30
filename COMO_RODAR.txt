@@ -1,0 +1,105 @@
+QUIRO - controle de vídeos e apresentações com a mão
+=====================================================
+
+Projeto de Visão Computacional e Realidade Misturada (PUC Minas, 2026).
+Usa a webcam e o MediaPipe para reconhecer gestos de mão.
+Repositório: https://github.com/brunobfranca0/quiro-app
+
+
+O QUE PRECISA
+-------------
+- Windows 10 ou 11 com webcam.
+- Python 3.12, instalado pelo site python.org.
+  Na instalação, marque a opção "Add python.exe to PATH".
+- Internet só na primeira execução (para instalar as bibliotecas).
+
+
+JEITO MAIS FÁCIL
+----------------
+Dê dois cliques em rodar.bat.
+
+Na primeira vez, ele cria um ambiente Python na pasta .venv e instala as
+bibliotecas (leva alguns minutos). Depois disso, abre direto em tela cheia.
+
+
+PELO TERMINAL (alternativa)
+---------------------------
+Abra o PowerShell nesta pasta e rode, uma vez:
+
+    py -3.12 -m venv .venv
+    .venv\Scripts\python -m pip install -r requirements.txt
+
+Para abrir:
+
+    .venv\Scripts\python -m quiro --fullscreen
+
+Outras opções:
+
+    .venv\Scripts\python -m quiro --video "C:\caminho\video.mp4"
+    .venv\Scripts\python -m quiro --slides "C:\caminho\apresentacao.pdf"
+    .venv\Scripts\python -m quiro --keys      (controlar Google Slides / PowerPoint)
+    .venv\Scripts\python -m quiro --help      (limiares ajustáveis)
+
+
+COMO USAR
+---------
+Fique a cerca de 0,5 a 1 m da câmera, com luz de frente e a palma virada para ela.
+
+Biblioteca (tela inicial)
+- Deslize a mão rápido para os lados: escolhe o vídeo ou a apresentação.
+- Junte polegar e indicador (pinça) e segure parado: abre o item escolhido.
+
+Vídeo
+- Feche a pinça e arraste: direita avança, esquerda volta.
+- Levar a mão até a linha tracejada da câmera vai até o fim (ou o início) do vídeo.
+- Abra os dedos para soltar. O vídeo fica onde você deixou.
+
+Apresentação
+- Swipe para a direita: próximo slide. Para a esquerda: anterior.
+
+Em qualquer tela
+- Punho fechado por 1 segundo: volta para a biblioteca.
+
+Teclado
+- Setas: escolher / voltar / avançar      Enter: abrir
+- Esc: voltar para a biblioteca           Espaço: reproduzir ou pausar
+- O: abrir arquivo (vídeo, PDF, imagens)  F: tela cheia
+- C: mostrar câmera                       D: diagnóstico (FPS, latência, limiares)
+- H: ajuda                                Q: sair
+
+
+SUAS APRESENTAÇÕES
+------------------
+PDF ou pasta de imagens: aperte O na biblioteca, ou coloque em media\slides.
+Arquivos do PowerPoint (.pptx): exporte como PDF (Arquivo > Exportar > PDF).
+
+Controlar Google Slides ou PowerPoint direto (cartão "Controlar outro programa"
+ou rodar.bat --keys):
+1. Abra a apresentação no modo de exibição: Google Slides, botão Apresentar
+   (Ctrl+F5); PowerPoint, F5. No editor, as setas não trocam de slide.
+2. Abra "Controlar outro programa" no Quiro. Ele vira uma janela pequena no
+   canto da tela e devolve o foco à apresentação.
+3. Se a janelinha disser "Clique na apresentação", clique uma vez nos slides.
+4. Faça swipes. Esc na janelinha (ou punho fechado) volta para a biblioteca.
+
+
+PROBLEMAS COMUNS
+----------------
+- "Não foi possível abrir a webcam": feche Teams, Zoom ou outro programa que
+  esteja usando a câmera. Com mais de uma câmera, use --camera 1.
+- Swipe difícil de disparar: rode com --swipe-velocity 0.8 --swipe-displacement 0.15
+- Swipe disparando sozinho: rode com --swipe-velocity 1.2 --swipe-displacement 0.22
+- Pinça ativando ou soltando na hora errada: --pinch-on 0.3 --pinch-off 0.4
+- A instalação falhou: confira se o Python é a versão 3.12 (rode: py -3.12 --version).
+
+
+CONTEÚDO DA PASTA
+-----------------
+quiro\       código do programa
+media\       vídeos e fotos de exemplo (créditos em media\CREDITS.md)
+models\      modelo de mão do MediaPipe
+tests\       testes automáticos (opcional: requirements-dev.txt e pytest)
+tools\       ferramentas de avaliação (resumo dos logs, gravação da câmera)
+docs\        capturas de tela e a proposta original
+rodar.bat    instala (na primeira vez) e abre o programa
+requirements.txt   bibliotecas usadas

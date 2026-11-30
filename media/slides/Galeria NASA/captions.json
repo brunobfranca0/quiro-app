@@ -1,0 +1,45 @@
+{
+  "title": "Galeria NASA",
+  "slides": {
+    "01.jpg": {
+      "title": "Nascer da Terra",
+      "subtitle": "Apollo 8, dezembro de 1968",
+      "credit": "NASA · domínio público"
+    },
+    "02.jpg": {
+      "title": "A bolinha azul",
+      "subtitle": "Apollo 17, 1972",
+      "credit": "NASA · domínio público"
+    },
+    "03.jpg": {
+      "title": "Buzz Aldrin na Lua",
+      "subtitle": "Apollo 11, julho de 1969",
+      "credit": "NASA · domínio público"
+    },
+    "04.jpg": {
+      "title": "Saturno no equinócio",
+      "subtitle": "Sonda Cassini, 2009",
+      "credit": "NASA · domínio público"
+    },
+    "05.jpg": {
+      "title": "Júpiter e a Grande Mancha Vermelha",
+      "subtitle": "Telescópio Hubble, 2014",
+      "credit": "NASA · domínio público"
+    },
+    "06.jpg": {
+      "title": "Pilares da Criação",
+      "subtitle": "Telescópio Hubble, 2014",
+      "credit": "NASA · domínio público"
+    },
+    "07.jpg": {
+      "title": "Primeiro Campo Profundo do Webb",
+      "subtitle": "Telescópio James Webb, 2022",
+      "credit": "NASA · domínio público"
+    },
+    "08.png": {
+      "title": "Pálido Ponto Azul",
+      "subtitle": "Voyager 1, 1990",
+      "credit": "NASA · domínio público"
+    }
+  }
+}
