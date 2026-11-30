@@ -115,6 +115,9 @@ As medidas usam as coordenadas normalizadas dos 21 pontos da mão, divididas pel
 - **Punho:** distância média das pontas dos dedos ao punho / tamanho da mão abaixo de 1,15.
 - **Robustez:** filtro 1€ contra o tremor, pinça que tolera 0,3 s sem mão, uma mão seguida por
   vez, e câmera em MJPG a até 60 FPS quando a webcam suporta.
+- **Desempenho:** o MediaPipe roda numa thread própria, no ritmo da câmera, sempre sobre o
+  quadro mais recente; a tela é desenhada a até 60 FPS sem esperar o modelo. O painel `D`
+  mostra separados os FPS da câmera, do tracking e da tela.
 
 ## Usar com o Google Slides ou o PowerPoint
 

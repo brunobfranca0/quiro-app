@@ -9,6 +9,7 @@ Cada quadro sai com dois tempos:
 import os
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 
 import cv2
@@ -55,6 +56,7 @@ class Camera:
             self._seq = 0
             self._read_seq = 0
             self._running = True
+            self._times: deque[float] = deque()
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()
 
@@ -93,8 +95,20 @@ class Camera:
             with self._cond:
                 self._latest = Frame(img, t, t, idx)
                 self._seq += 1
+                self._times.append(t)
+                while self._times and self._times[0] < t - 1.0:
+                    self._times.popleft()
                 self._cond.notify_all()
             idx += 1
+
+    @property
+    def fps(self) -> float:
+        """Quadros por segundo que a câmera está entregando de fato."""
+        if self._from_file:
+            return self.file_fps
+        with self._cond:
+            t = list(self._times)
+        return (len(t) - 1) / (t[-1] - t[0]) if len(t) >= 2 and t[-1] > t[0] else 0.0
 
     def read(self, timeout: float = 2.0) -> Frame | None:
         """Retorna o próximo quadro, ou None no fim do arquivo / falha da câmera."""

@@ -34,7 +34,9 @@ class UIState:
     dwell: DwellSelector
     gcfg: GestureConfig
     now: float
-    fps: float = 0.0
+    fps: float = 0.0                # quadros desenhados por segundo (tela)
+    track_fps: float = 0.0          # quadros rastreados pelo MediaPipe por segundo
+    cam_fps: float = 0.0            # quadros entregues pela câmera por segundo
     latency_ms: float | None = None
     library: object = None
     selected: int = 0
@@ -142,7 +144,7 @@ class UI:
         if st.camera is None:
             return
         cam = cv2.resize(st.camera, (w, h), interpolation=cv2.INTER_AREA)
-        cam = cv2.convertScaleAbs(cam, alpha=0.78, beta=-8)
+        cam = cv2.convertScaleAbs(cam, alpha=0.86, beta=-6)
 
         def px(p):
             return int(p[0] * w), int(p[1] * h)
@@ -188,11 +190,23 @@ class UI:
         if near_edge:
             self.txt.put("mão na borda da câmera", (x + w // 2, y + h - self.S(10)), self.S(13), SIGNAL,
                          "body-strong", anchor="ms")
+        elif st.obs is None:
+            # Status dentro da imagem, numa etiqueta própria: não disputa espaço com o rótulo.
+            msg = "Procurando mão…"
+            size = max(11, self.S(13))
+            tw = text_width(msg, size) + self.S(20)
+            th = size + self.S(12)
+            self._panel(img, x + (w - tw) // 2, y + h - th - self.S(8), tw, th, 0.78, INK)
+            self.txt.put(msg, (x + w // 2, y + h - self.S(8) - th // 2), size, FG_2, anchor="mm")
         if label:
             ly = y + h + self.S(8)
-            self.txt.put("CAMERA TRACKING", (x, ly), self.S(11), FG_3, "label", tracking=0.14)
-            right = f"{st.fps:.0f} fps" if st.obs is not None else "procurando mão"
-            self.txt.put(right, (x + w, ly), self.S(11), FG_3, "numeric", anchor="ra")
+            size = max(10, self.S(11))
+            right = f"{st.track_fps:.0f} fps"
+            left = "CAMERA TRACKING"
+            if text_width(left, size, "label", 0.14) + text_width(right, size, "numeric") + self.S(12) > w:
+                left = "TRACKING"
+            self.txt.put(left, (x, ly), size, FG_3, "label", tracking=0.14)
+            self.txt.put(right, (x + w, ly), size, FG_2 if st.track_fps >= 25 else SIGNAL, "numeric", anchor="ra")
 
     # ------------------------------------------------------------------ biblioteca
     def _library(self, img, st: UIState):
@@ -507,16 +521,19 @@ class UI:
 
         cy += S(100)
         cv2.line(img, (ix, cy - S(14)), (ix + iw, cy - S(14)), LINE, 1)
+        resolution = st.camera_label.split(" · ")[0] if st.camera_label else "–"
         stats = [
-            ("FPS", br(st.fps, 1), OK if st.fps >= 25 else SIGNAL),
+            ("Câmera", f"{st.cam_fps:.0f} fps", FG),
+            ("Tracking", f"{st.track_fps:.0f} fps", OK if st.track_fps >= 25 else SIGNAL),
+            ("Tela", f"{st.fps:.0f} fps", FG),
             ("Latência", f"{st.latency_ms:.0f} ms" if st.latency_ms is not None else "–",
              OK if (st.latency_ms or 0) < 150 else SIGNAL),
             ("Filtro 1€", "ligado" if st.filter_on else "desligado", FG),
-            ("Câmera", st.camera_label, FG),
+            ("Imagem", resolution, FG),
         ]
-        colw = iw // 2
+        colw = iw // 3
         for k, (label, val, col) in enumerate(stats):
-            sx, sy = ix + (k % 2) * colw, cy + (k // 2) * S(46)
+            sx, sy = ix + (k % 3) * colw, cy + (k // 3) * S(46)
             self.txt.put(label.upper(), (sx, sy), S(11), FG_3, "label", tracking=0.12)
             self.txt.put(val, (sx, sy + S(16)), S(17), col, "numeric")
 

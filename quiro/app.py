@@ -7,6 +7,7 @@ Telas:
 Punho fechado por 1 s (ou Esc) volta à biblioteca.
 """
 import argparse
+import os
 import time
 
 import cv2
@@ -17,6 +18,7 @@ from .gestures import DwellSelector, FistDetector, PinchDetector, SwipeDetector
 from .hand_tracker import HandTracker
 from .media import Library, MediaItem, pick_file, screen_size
 from .remote import OWN_TITLE, foreground_title
+from .worker import TrackingWorker
 from .metrics import Metrics
 from .modes import PresentationMode, VideoMode
 from .ui import UI, UIState
@@ -25,6 +27,7 @@ WINDOW = OWN_TITLE   # o modo remoto reconhece a própria janela por este títul
 WINDOWED = (1280, 720)
 COMPACT = (400, 330)   # janela do modo remoto: câmera + barra de estado
 MAX_RENDER_W = 1920
+FRAME_BUDGET = 1 / 60   # a tela é desenhada a até 60 FPS
 
 # Códigos de cv2.waitKeyEx (Windows / Linux GTK).
 KEY_LEFT = {2424832, 65361}
@@ -113,6 +116,7 @@ class App:
         self._was_fullscreen = False
         self._pending_focus_return = False
         self._target_checked = 0.0
+        self.worker: TrackingWorker | None = None
 
         start = cfg.video_path or cfg.slides_path
         if start:
@@ -362,6 +366,10 @@ class App:
 
     # --- laço ------------------------------------------------------------------
     def run(self) -> int:
+        with _FineTimer():
+            return self._run()
+
+    def _run(self) -> int:
         cfg = self.cfg
         if not cfg.headless:
             cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
@@ -374,17 +382,30 @@ class App:
         last_tick = time.perf_counter()
         obs = None
         frame = None
+        seq = 0
+        # Com webcam e janela, o MediaPipe roda numa thread própria (worker.py). Com
+        # vídeo de entrada ou sem janela, tudo segue em sequência, quadro a quadro,
+        # para os testes serem reprodutíveis.
+        self.worker = None if (cfg.headless or cfg.camera.file) else TrackingWorker(self.camera, self.tracker)
         try:
             while True:
-                frame = self.camera.read()
-                if frame is None:
-                    if cfg.camera.file:
-                        break
-                    print("[app] Sem quadros da câmera; tentando de novo...")
-                    continue
-                h, w = frame.image.shape[:2]
-                obs = self.tracker.process(frame.image, frame.t_media)
-                self.process_gestures(obs, frame.t_media, w / h, frame.t_capture)
+                if self.worker is None:
+                    frame = self.camera.read()
+                    if frame is None:
+                        if cfg.camera.file:
+                            break
+                        print("[app] Sem quadros da câmera; tentando de novo...")
+                        continue
+                    obs = self.tracker.process(frame.image, frame.t_media)
+                    self._on_tracked(frame, obs)
+                else:
+                    result = self.worker.poll(seq)
+                    if result is not None:
+                        seq, frame, obs = result
+                        self._on_tracked(frame, obs)
+                    elif frame is None:          # ainda sem o primeiro quadro
+                        cv2.waitKey(10)
+                        continue
 
                 now = time.perf_counter()
                 dt, last_tick = now - last_tick, now
@@ -406,7 +427,9 @@ class App:
                     self._pending_focus_return = False
                     cv2.waitKey(1)
                     pm.sender.switch_to_previous_window()
-                if not self.handle_key(cv2.waitKeyEx(1), now):
+                # Ritmo da tela: espera o resto do orçamento do quadro (lendo o teclado).
+                wait_ms = max(1, int((FRAME_BUDGET - (time.perf_counter() - now)) * 1000))
+                if not self.handle_key(cv2.waitKeyEx(wait_ms), now):
                     break
                 if cfg.max_frames and self.metrics.frames >= cfg.max_frames:
                     break
@@ -415,6 +438,8 @@ class App:
         except KeyboardInterrupt:
             pass
         finally:
+            if self.worker is not None:
+                self.worker.stop()
             self.close_media()
             self.camera.release()
             self.tracker.close()
@@ -422,7 +447,14 @@ class App:
             if not cfg.headless:
                 cv2.destroyAllWindows()
             print(self.metrics.summary())
+            if self.worker is not None:
+                print(f"Tracking: {self.worker.mean_fps:.1f} FPS médio · câmera: {self.camera.fps:.0f} FPS")
         return 0
+
+    def _on_tracked(self, frame, obs) -> None:
+        """Um quadro novo foi rastreado: atualiza os gestos com o horário dele."""
+        h, w = frame.image.shape[:2]
+        self.process_gestures(obs, frame.t_media, w / h, frame.t_capture)
 
     def state(self, camera_img, obs, now) -> UIState:
         return UIState(
@@ -434,7 +466,31 @@ class App:
             filter_on=self.cfg.tracker.use_filter, compact=self.compact,
             toast=self.toast, grabbed_once=self.grabbed_once,
             camera_label=getattr(self.camera, "mode", ""), recent=self.recent,
+            track_fps=self.worker.fps if self.worker is not None else self.metrics.fps,
+            cam_fps=self.camera.fps,
         )
+
+
+class _FineTimer:
+    """No Windows, o relógio do sistema só acorda o programa a cada ~15,6 ms, então cada
+    cv2.waitKey(1) custava quase 16 ms e prendia a tela em ~35 FPS. timeBeginPeriod(1)
+    pede resolução de 1 ms enquanto o app está aberto (e é desfeito ao sair)."""
+
+    def __enter__(self):
+        self._on = False
+        if os.name == "nt":
+            try:
+                import ctypes
+                self._on = ctypes.windll.winmm.timeBeginPeriod(1) == 0
+            except Exception:
+                pass
+        return self
+
+    def __exit__(self, *exc):
+        if self._on:
+            import ctypes
+            ctypes.windll.winmm.timeEndPeriod(1)
+        return False
 
 
 def run(cfg: AppConfig) -> int:
