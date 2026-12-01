@@ -14,7 +14,8 @@ from dataclasses import replace
 
 import cv2
 
-from .camera import Camera, camera_names, load_choice, probe_cameras, save_choice
+from .camera import (Camera, camera_names, load_choice, probe_cameras, save_choice,
+                     windows_camera_block)
 from .config import AppConfig
 from .gestures import DwellSelector, FistDetector, PinchDetector, SwipeDetector
 from .hand_tracker import HandTracker
@@ -172,9 +173,16 @@ class App:
             if i != first and dark is not None:
                 break     # não abre todas: a primeira escura já serve de reserva
         if dark is not None:
-            self.notify("A câmera não está mostrando imagem · aperte W para escolher outra", extra=4.0)
+            self.notify(self._dark_message(), extra=6.0)
             return dark
         raise error or RuntimeError("Nenhuma webcam encontrada.")
+
+    def _dark_message(self) -> str:
+        """Aviso de câmera preta: diz se é o Windows bloqueando (comum em PCs de laboratório)."""
+        block = windows_camera_block()
+        if block:
+            return f"Câmera preta: {block}"
+        return "A câmera não está mostrando imagem · aperte W para escolher outra"
 
     def open_picker(self) -> None:
         if self.cfg.camera.file or self.compact:
@@ -540,7 +548,7 @@ class App:
                     dark = getattr(self.camera, "dark_for", 0.0)
                     if dark > 3.0 and self.picker is None and time.perf_counter() - self._dark_hint_at > 8.0:
                         self._dark_hint_at = time.perf_counter()
-                        self.notify("A câmera não está mostrando imagem · aperte W para escolher outra")
+                        self.notify(self._dark_message())
 
                 now = time.perf_counter()
                 dt, last_tick = now - last_tick, now

@@ -262,6 +262,7 @@ def open_webcam(index: int, cfg: CameraConfig, log: list[str] | None = None):
     log = log if log is not None else []
     best, best_key = None, None
     stuck: set[int] = set()
+    stuck_count: dict[int, int] = {}
     for backend, name, mjpg, set_fps, wait in _attempts():
         if backend in stuck:
             continue
@@ -276,9 +277,12 @@ def open_webcam(index: int, cfg: CameraConfig, log: list[str] | None = None):
             return cap, name, False
         cap.release()
         if dark and fps < 2.0:
-            # Driver devolvendo o mesmo buffer zerado: os outros formatos dele
-            # costumam dar o mesmo e cada tentativa custa segundos. Pula para o próximo.
-            stuck.add(backend)
+            # Driver devolvendo o mesmo buffer zerado. Pode ser só o MJPG, então o
+            # formato padrão ainda é tentado; travou de novo, pula o resto dele
+            # (cada tentativa custa segundos).
+            stuck_count[backend] = stuck_count.get(backend, 0) + 1
+            if stuck_count[backend] >= 2:
+                stuck.add(backend)
         key = (not dark, fps)
         if best_key is None or key > best_key:
             best, best_key = (backend, name, mjpg, set_fps, wait), key
@@ -289,8 +293,49 @@ def open_webcam(index: int, cfg: CameraConfig, log: list[str] | None = None):
     if r is None:
         return None
     cap, dark, fps = r
+    if dark:
+        block = windows_camera_block()
+        if block:
+            log.append(f"Windows: {block}")
     log.append(f"câmera {index} · usando a melhor: {name} · {'PRETA' if dark else 'imagem'} · {fps:.1f} fps")
     return cap, name, dark
+
+
+def windows_camera_block() -> str | None:
+    """Se o Windows estiver bloqueando a câmera para programas como o Quiro, diz onde.
+
+    Com o acesso negado, o Media Foundation nem abre a câmera e o DirectShow abre
+    (ela aparece "em uso") mas só entrega quadros pretos a ~1 FPS. Comum em PCs de
+    laboratório. Lê as chaves de privacidade do Windows 10/11; None se está liberada
+    ou se não deu para saber.
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+
+    def value(root, path, name):
+        try:
+            with winreg.OpenKey(root, path) as k:
+                return winreg.QueryValueEx(k, name)[0]
+        except OSError:
+            return None
+
+    store = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+    hklm, hkcu = winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER
+    if value(hklm, r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy", "LetAppsAccessCamera") == 2:
+        return "bloqueada pela política da organização (fale com o TI)"
+    if value(hklm, store, "Value") == "Deny":
+        return "desligada neste PC · Configurações > Privacidade > Câmera"
+    if value(hkcu, store, "Value") == "Deny":
+        return "desligada · Configurações > Privacidade > Câmera"
+    if value(hkcu, store + r"\NonPackaged", "Value") == "Deny" or \
+            value(hklm, store + r"\NonPackaged", "Value") == "Deny":
+        return ("Windows bloqueia apps da área de trabalho · "
+                "Configurações > Privacidade > Câmera")
+    return None
 
 
 CAMERA_LOG = ROOT / "logs" / "camera.txt"
