@@ -8,11 +8,13 @@ Punho fechado por 1 s (ou Esc) volta à biblioteca.
 """
 import argparse
 import os
+import threading
 import time
+from dataclasses import replace
 
 import cv2
 
-from .camera import Camera
+from .camera import Camera, camera_names, load_choice, probe_cameras, save_choice
 from .config import AppConfig
 from .gestures import DwellSelector, FistDetector, PinchDetector, SwipeDetector
 from .hand_tracker import HandTracker
@@ -45,7 +47,8 @@ def parse_args(argv=None) -> AppConfig:
     p.add_argument("--slides", help="abre direto esta apresentação (PDF ou pasta de imagens)")
     p.add_argument("--keys", action="store_true", help="abre direto o controle remoto (teclas ←/→ para outro programa)")
     p.add_argument("--fullscreen", action="store_true", help="começa em tela cheia (tecla F alterna)")
-    p.add_argument("--camera", type=int, default=0, help="índice da webcam")
+    p.add_argument("--camera", type=int, default=None,
+                   help="índice da webcam (padrão: a última escolhida com a tecla W)")
     p.add_argument("--camera-file", help="usar um vídeo gravado no lugar da webcam")
     p.add_argument("--width", type=int, default=640)
     p.add_argument("--height", type=int, default=480)
@@ -97,7 +100,11 @@ class App:
         self.fist = FistDetector()
         self.dwell = DwellSelector()
         self.tracker = HandTracker(cfg.tracker)
-        self.camera = Camera(cfg.camera)
+        self.toast = None
+        self.picker: dict | None = None        # seletor de câmera (tecla W)
+        self._pending_camera = None            # (Camera, índice, nome) aberta em segundo plano
+        self._dark_hint_at = 0.0
+        self.camera = self._open_start_camera()
         self.metrics = Metrics(cfg.log_dir, enabled=not cfg.no_log)
         self.ui = UI()
         self.screen = "library"
@@ -106,7 +113,6 @@ class App:
         self.presentation: PresentationMode | None = None
         self.show_camera, self.show_diag, self.show_help = True, False, False
         self.fullscreen = False
-        self.toast = None
         self.grabbed_once = False
         self.recent: list[str] = []
         self._screen_px = screen_size()
@@ -124,9 +130,127 @@ class App:
         elif cfg.send_keys:
             self.open_item(self.library.items[-1])
 
+    # --- câmera ----------------------------------------------------------------
+    def _camera_label(self, index: int, names: list[str]) -> str:
+        return names[index] if 0 <= index < len(names) else f"Câmera {index + 1}"
+
+    def _open_start_camera(self):
+        """Abre a câmera pedida (--camera), senão a última escolhida, senão a 0.
+        Se ela não abrir ou só mostrar preto, tenta as outras e avisa."""
+        cfg = self.cfg.camera
+        if cfg.file:
+            return Camera(cfg)
+        names = camera_names()
+        order: list[int] = []
+        if cfg.index is not None:
+            order.append(cfg.index)
+        else:
+            saved = load_choice() or {}
+            if names and saved.get("name") in names:      # o índice muda quando se pluga outra
+                order.append(names.index(saved["name"]))
+            elif isinstance(saved.get("index"), int):
+                order.append(saved["index"])
+        order += [i for i in range(max(len(names), 3)) if i not in order]
+        first, dark, error = order[0], None, None
+        for i in order:
+            try:
+                cam = Camera(replace(cfg, index=i))
+            except RuntimeError as e:
+                error = error or e
+                continue
+            cam.name = self._camera_label(i, names)
+            if not getattr(cam, "dark_at_start", False):
+                if dark is not None:
+                    dark.release()
+                if i != first:
+                    self.notify(f"{self._camera_label(first, names)} sem imagem · usando {cam.name} (W troca)", extra=4.0)
+                return cam
+            if dark is None:
+                dark = cam
+            else:
+                cam.release()
+            if i != first and dark is not None:
+                break     # não abre todas: a primeira escura já serve de reserva
+        if dark is not None:
+            self.notify("A câmera não está mostrando imagem · aperte W para escolher outra", extra=4.0)
+            return dark
+        raise error or RuntimeError("Nenhuma webcam encontrada.")
+
+    def open_picker(self) -> None:
+        if self.cfg.camera.file or self.compact:
+            return
+        cur = getattr(self.camera, "index", 0)
+        names = camera_names()          # no thread principal: usa COM no Windows
+        pk = {"items": None, "sel": 0, "current": cur, "busy": None, "failed": set()}
+        self.picker = pk
+        if names:
+            self._set_picker_items(pk, list(range(len(names))), names)
+        else:
+            def probe():
+                self._set_picker_items(pk, probe_cameras(skip={cur}), [])
+            threading.Thread(target=probe, daemon=True).start()
+
+    def _set_picker_items(self, pk: dict, indices: list[int], names: list[str]) -> None:
+        if pk["current"] not in indices:
+            indices = sorted(set(indices) | {pk["current"]})
+        items = [(i, self._camera_label(i, names)) for i in indices]
+        pk["sel"] = next((k for k, (i, _) in enumerate(items) if i == pk["current"]), 0)
+        pk["items"] = items
+
+    def picker_key(self, key: int, ch: str, k: int) -> None:
+        pk = self.picker
+        if k == 27 or ch == "w" or ch == "q":
+            self.picker = None
+            return
+        items = pk["items"]
+        if not items or pk["busy"] is not None:
+            return
+        if key in KEY_DOWN or key in KEY_RIGHT:
+            pk["sel"] = (pk["sel"] + 1) % len(items)
+        elif key in KEY_UP or key in KEY_LEFT:
+            pk["sel"] = (pk["sel"] - 1) % len(items)
+        elif k == 13 or ch == " ":
+            index, name = items[pk["sel"]]
+            if index == pk["current"]:
+                self.picker = None
+                return
+            pk["busy"] = index
+
+            def open_it():
+                try:
+                    cam = Camera(replace(self.cfg.camera, index=index))
+                except Exception:
+                    pk["busy"] = None
+                    pk["failed"].add(index)
+                    return
+                cam.name = name
+                self._pending_camera = (cam, index, name)
+            threading.Thread(target=open_it, daemon=True).start()
+
+    def _swap_camera(self) -> bool:
+        """Troca para a câmera aberta em segundo plano. Retorna True se trocou."""
+        pending, self._pending_camera = self._pending_camera, None
+        if pending is None:
+            return False
+        cam, index, name = pending
+        if self.worker is not None:
+            self.worker.stop()
+        self.camera.release()
+        self.camera = cam
+        if self.worker is not None:
+            self.worker = TrackingWorker(cam, self.tracker)
+        save_choice(index, name)
+        self.picker = None
+        msg = f"Câmera: {name}"
+        if getattr(cam, "dark_at_start", False):
+            msg += " · sem imagem (lente tampada?)"
+        self.notify(msg)
+        return True
+
     # --- navegação -------------------------------------------------------------
-    def notify(self, text: str) -> None:
-        self.toast = (text, time.perf_counter())
+    def notify(self, text: str, extra: float = 0.0) -> None:
+        """Aviso no rodapé por 3 s (+ extra, para avisos dados antes de a janela abrir)."""
+        self.toast = (text, time.perf_counter() + extra)
 
     def open_item(self, item: MediaItem) -> None:
         try:
@@ -313,9 +437,14 @@ class App:
             return True
         k = key & 0xFF if key < 256 else -1
         ch = chr(k).lower() if 0 <= k < 256 else ""
+        if self.picker is not None:
+            self.picker_key(key, ch, k)
+            return True
         if ch == "q":
             return False
-        if ch == "h":
+        if ch == "w":
+            self.open_picker()
+        elif ch == "h":
             self.show_help = not self.show_help
         elif ch == "f":
             self.toggle_fullscreen()
@@ -389,6 +518,8 @@ class App:
         self.worker = None if (cfg.headless or cfg.camera.file) else TrackingWorker(self.camera, self.tracker)
         try:
             while True:
+                if self._pending_camera is not None and self._swap_camera():
+                    seq = 0
                 if self.worker is None:
                     frame = self.camera.read()
                     if frame is None:
@@ -406,6 +537,10 @@ class App:
                     elif frame is None:          # ainda sem o primeiro quadro
                         cv2.waitKey(10)
                         continue
+                    dark = getattr(self.camera, "dark_for", 0.0)
+                    if dark > 3.0 and self.picker is None and time.perf_counter() - self._dark_hint_at > 8.0:
+                        self._dark_hint_at = time.perf_counter()
+                        self.notify("A câmera não está mostrando imagem · aperte W para escolher outra")
 
                 now = time.perf_counter()
                 dt, last_tick = now - last_tick, now
@@ -466,6 +601,7 @@ class App:
             filter_on=self.cfg.tracker.use_filter, compact=self.compact,
             toast=self.toast, grabbed_once=self.grabbed_once,
             camera_label=getattr(self.camera, "mode", ""), recent=self.recent,
+            camera_name=getattr(self.camera, "name", ""), picker=self.picker,
             track_fps=self.worker.fps if self.worker is not None else self.metrics.fps,
             cam_fps=self.camera.fps,
         )

@@ -64,7 +64,8 @@ Teclado
 - Setas: escolher / voltar / avançar      Enter: abrir
 - Esc: voltar para a biblioteca           Espaço: reproduzir ou pausar
 - O: abrir arquivo (vídeo, PDF, imagens)  F: tela cheia
-- C: mostrar câmera                       D: diagnóstico (FPS, latência, limiares)
+- C: mostrar câmera                       W: escolher a webcam
+- D: diagnóstico (FPS, latência, limiares)
 - H: ajuda                                Q: sair
 
 
@@ -86,7 +87,12 @@ ou rodar.bat --keys):
 PROBLEMAS COMUNS
 ----------------
 - "Não foi possível abrir a webcam": feche Teams, Zoom ou outro programa que
-  esteja usando a câmera. Com mais de uma câmera, use --camera 1.
+  esteja usando a câmera.
+- Webcam externa ou mais de uma câmera: aperte W e escolha na lista. O Quiro
+  lembra a escolha (arquivo camera.json) e abre nela da próxima vez.
+- Imagem preta: o Quiro testa sozinho outros formatos e drivers da câmera e,
+  se ela continuar preta, avisa e passa para outra. Confira também se a lente
+  não está tampada e se a câmera não está aberta em outro programa.
 - Swipe difícil de disparar: rode com --swipe-velocity 0.8 --swipe-displacement 0.15
 - Swipe disparando sozinho: rode com --swipe-velocity 1.2 --swipe-displacement 0.22
 - Pinça ativando ou soltando na hora errada: --pinch-on 0.3 --pinch-off 0.4

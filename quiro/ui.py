@@ -50,6 +50,8 @@ class UIState:
     grabbed_once: bool = False
     compact: bool = False           # janela pequena do modo remoto
     camera_label: str = ""
+    camera_name: str = ""
+    picker: dict | None = None      # seletor de câmera (tecla W)
     recent: list[str] = field(default_factory=list)
 
 
@@ -258,7 +260,7 @@ class UI:
         fy = H - S(26)
         x = mx
         for key, desc in (("Deslize", "para escolher"), ("Pinça e segure", "para abrir"),
-                          ("O", "abrir arquivo"), ("F", "tela cheia"), ("H", "ajuda"), ("Q", "sair")):
+                          ("O", "abrir arquivo"), ("W", "câmera"), ("F", "tela cheia"), ("H", "ajuda"), ("Q", "sair")):
             self.txt.put(key, (x, fy), S(14), FG_2, "label", anchor="ls")
             x += text_width(key, S(14), "label") + S(7)
             self.txt.put(desc, (x, fy), S(14), FG_3, anchor="ls")
@@ -557,8 +559,8 @@ class UI:
         self.txt.put("Teclado", (mx, y + S(26)), S(28), FG, "display")
         keys = [("Setas", "escolher, voltar e avançar"), ("Enter", "abrir"), ("Esc", "voltar à biblioteca"),
                 ("Espaço", "reproduzir ou pausar"), ("O", "abrir arquivo"), ("F", "tela cheia"),
-                ("C", "mostrar câmera"), ("D", "diagnóstico"), ("T", "tarefa de scrub"),
-                ("K", "filtro 1€"), ("Q", "sair")]
+                ("C", "mostrar câmera"), ("W", "trocar de câmera"), ("D", "diagnóstico"),
+                ("T", "tarefa de scrub"), ("K", "filtro 1€"), ("Q", "sair")]
         y += S(102)
         for k, (key, desc) in enumerate(keys):
             cx = mx + (k % 3) * S(340)
@@ -566,6 +568,45 @@ class UI:
             self.txt.put(key, (cx, cy), S(16), FG, "label", anchor="ls")
             self.txt.put(desc, (cx + S(78), cy), S(16), FG_3, anchor="ls")
         self.txt.put("H fecha esta ajuda", (mx, H - S(48)), S(14), FG_3)
+
+    def _picker(self, img, st: UIState):
+        """Lista de webcams: setas escolhem, Enter troca, Esc fecha."""
+        pk = st.picker
+        S, W, H = self.S, self.W, self.H
+        items = pk.get("items")
+        rows = max(len(items), 1) if items is not None else 1
+        row_h = S(50)
+        pw, ph = S(600), S(170) + rows * row_h
+        x, y = (W - pw) // 2, (H - ph) // 2
+        self._panel(img, 0, 0, W, H, 0.6, INK)
+        self._panel(img, x, y, pw, ph, 0.97, INK_2)
+        cv2.rectangle(img, (x, y), (x + pw, y + ph), LINE, 1)
+        self.txt.put("Câmera", (x + S(32), y + S(56)), S(30), FG, "display", anchor="ls")
+        top = y + S(84)
+        if items is None:
+            self.txt.put("Procurando câmeras…", (x + S(32), top + row_h // 2), S(17), FG_2, anchor="lm")
+        elif not items:
+            self.txt.put("Nenhuma câmera encontrada", (x + S(32), top + row_h // 2), S(17), FG_2, anchor="lm")
+        else:
+            for k, (index, name) in enumerate(items):
+                ry = top + k * row_h
+                sel = k == pk["sel"]
+                if sel:
+                    self._panel(img, x + S(16), ry + S(3), pw - S(32), row_h - S(6), 0.9, LINE)
+                    cv2.rectangle(img, (x + S(16), ry + S(3)), (x + S(20), ry + row_h - S(4)), TUNGSTEN, -1)
+                if pk.get("busy") == index:
+                    tag, tag_col = "abrindo…", TUNGSTEN
+                elif index in pk.get("failed", ()):
+                    tag, tag_col = "não abriu", SIGNAL
+                elif index == pk["current"]:
+                    tag, tag_col = "em uso", OK
+                else:
+                    tag, tag_col = "", FG_3
+                self.txt.put(ellipsize(name, pw - S(220), S(18)), (x + S(38), ry + row_h // 2), S(18),
+                             TUNGSTEN if sel else FG, anchor="lm")
+                self.txt.put(tag, (x + pw - S(36), ry + row_h // 2), S(14), tag_col, anchor="rm")
+        self.txt.put("↑ ↓ escolher   ·   Enter usar   ·   Esc fechar", (x + S(32), y + ph - S(34)),
+                     S(14), FG_3, anchor="lm")
 
     # ------------------------------------------------------------------ remoto compacto
     def _compact(self, img, st: UIState):
@@ -620,7 +661,10 @@ class UI:
         if st.show_diag:
             self._diag(img, st)
         self._toast(img, st)
-        if st.show_help:
+        if st.picker is not None:
+            self.txt.flush(img)
+            self._picker(img, st)
+        elif st.show_help:
             self.txt.flush(img)
             self._help(img, st)
         return self.txt.flush(img)

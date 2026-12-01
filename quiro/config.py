@@ -15,7 +15,7 @@ MODEL_URL = (
 
 @dataclass
 class CameraConfig:
-    index: int = 0
+    index: int | None = None   # None = a última escolhida (tecla W) ou a primeira que mostrar imagem
     width: int = 640           # 640 x 480 para manter >= 25 FPS em CPU
     height: int = 480
     fps: int = 60              # pedido ao driver; ele usa o mais próximo que a câmera suportar
