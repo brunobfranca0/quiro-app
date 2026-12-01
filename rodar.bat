@@ -3,7 +3,7 @@ rem Quiro - instala na primeira execucao e abre o programa.
 rem Argumentos extras sao repassados, por exemplo: rodar.bat --keys
 cd /d "%~dp0"
 
-if exist ".venv\instalado-2.ok" goto rodar
+if exist ".venv\instalado-3.ok" goto rodar
 
 echo.
 echo Preparando o Quiro - so na primeira vez, leva alguns minutos...
@@ -18,7 +18,7 @@ if errorlevel 1 goto erro
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto erro
-echo ok > ".venv\instalado-2.ok"
+echo ok > ".venv\instalado-3.ok"
 
 :rodar
 ".venv\Scripts\python.exe" -m quiro --fullscreen %*

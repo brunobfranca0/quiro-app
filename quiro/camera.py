@@ -48,7 +48,9 @@ class Camera:
             self._index = 0
         else:
             self.index = cfg.index or 0
-            opened = open_webcam(self.index, cfg)
+            self.open_log: list[str] = []
+            opened = open_webcam(self.index, cfg, self.open_log)
+            write_camera_log(self.open_log)
             if opened is None:
                 raise RuntimeError(
                     f"Não foi possível abrir a webcam {self.index}. "
@@ -103,7 +105,9 @@ class Camera:
         """A câmera parou de entregar quadros (driver travou, outro programa a pegou):
         fecha e abre de novo. Chamado só pela thread de leitura."""
         self.cap.release()
-        opened = open_webcam(self.index, self.cfg) if self._running else None
+        log: list[str] = []
+        opened = open_webcam(self.index, self.cfg, log) if self._running else None
+        write_camera_log(log)
         if opened is None:
             self.cap = cv2.VideoCapture()   # vazio: read() falha e tenta de novo depois
             return True
@@ -172,12 +176,19 @@ def _backends() -> list[tuple[str, int]]:
     return [("V4L2", cv2.CAP_ANY)]
 
 
-def _try_open(index: int, backend: int, cfg: CameraConfig, mjpg: bool):
-    """Abre a câmera e espera o primeiro quadro com imagem.
+MIN_FPS = 10.0   # abaixo disso o driver está "segurando" quadros (preto a 0–1 FPS)
 
-    Retorna (cap, escura) ou None. Muitas webcams entregam alguns quadros pretos
-    enquanto ajustam a exposição; e algumas webcams externas entregam *só* quadros
-    pretos quando recebem o pedido de MJPG, por isso quem chama tenta sem ele também.
+
+def _try_open(index: int, backend: int, cfg: CameraConfig, mjpg: bool, set_fps: bool,
+              first_timeout: float):
+    """Abre a câmera num formato e mede o que ela entrega de fato.
+
+    Retorna (cap, escura, fps) ou None se não abriu / não deu nenhum quadro.
+    Espera o primeiro quadro (Media Foundation pode levar segundos), depois conta
+    quadros por ~1 s. Quadros pretos no começo são normais (exposição ajustando),
+    então "escura" só vale se nenhum quadro da janela de medida tiver imagem.
+    Atenção: no DirectShow, um formato que a câmera não aceita costuma "funcionar"
+    devolvendo um quadro zerado a cada ~1 s; por isso o FPS também é medido.
     """
     cap = cv2.VideoCapture(index, backend)
     if not cap.isOpened():
@@ -187,56 +198,118 @@ def _try_open(index: int, backend: int, cfg: CameraConfig, mjpg: bool):
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.height)
-    cap.set(cv2.CAP_PROP_FPS, cfg.fps)
+    if set_fps:
+        cap.set(cv2.CAP_PROP_FPS, cfg.fps)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    got_frame = False
-    t_end = time.perf_counter() + 1.5
-    while time.perf_counter() < t_end:
+
+    t0 = time.perf_counter()
+    while True:                                   # primeiro quadro
         ok, img = cap.read()
         if ok and img is not None and img.size:
-            got_frame = True
-            if not is_dark(img):
-                return cap, False
-        else:
-            time.sleep(0.02)
-    if got_frame:
-        return cap, True
-    cap.release()
-    return None
-
-
-def open_webcam(index: int, cfg: CameraConfig):
-    """Tenta backend × formato até achar um que entregue imagem.
-
-    Ordem: MJPG (30–60 FPS em webcams USB; o modo YUY2 padrão cai para 15 FPS ou
-    menos com pouca luz e borra o swipe), depois o formato padrão do driver, depois
-    o outro backend do sistema. Se nenhum mostrar imagem, reabre o primeiro que
-    abriu (pode ser só a lente tampada). Retorna (cap, nome_do_backend, escura) ou None.
-
-    Cada tentativa escura é fechada antes da próxima: abrir o mesmo dispositivo uma
-    segunda vez "rouba" o stream do primeiro handle, que passa a entregar nada
-    (tela preta a ~0 FPS). Por isso a reserva é reaberta no fim em vez de guardada.
-    """
-    fallback = None
-    for name, backend in _backends():
-        for mjpg in (True, False):
-            r = _try_open(index, backend, cfg, mjpg)
-            if r is None:
-                continue
-            cap, is_black = r
-            if not is_black:
-                return cap, name, False
+            break
+        if time.perf_counter() - t0 > first_timeout:
             cap.release()
-            if fallback is None:
-                fallback = (name, backend, mjpg)
-    if fallback is None:
+            return None
+        time.sleep(0.02)
+
+    lit = not is_dark(img)
+    t_start = time.perf_counter()
+    t_end = t_start + (0.6 if lit else 2.0)      # escura: dá tempo para a exposição
+    n, t_last = 0, t_start
+    while True:
+        ok, img = cap.read()
+        now = time.perf_counter()
+        if ok and img is not None and img.size:
+            n += 1
+            t_last = now
+            if not lit and not is_dark(img):
+                lit = True
+                t_end = min(t_end, now + 0.6)
+        if now >= t_end:
+            break
+        if not ok:
+            time.sleep(0.01)
+    fps = n / max(t_last - t_start, 1e-3) if n >= 2 else n / max(now - t_start, 1e-3)
+    return cap, not lit, fps
+
+
+def _attempts():
+    """(backend, nome, mjpg, pedir_fps, espera_1º_quadro) na ordem de preferência.
+
+    MJPG primeiro: 30–60 FPS em webcams USB (o YUY2 padrão cai para 15 FPS ou menos
+    com pouca luz e borra o swipe). Depois o formato padrão do driver, e por fim sem
+    pedir FPS: alguns drivers DirectShow param de entregar quadros quando recebem 60.
+    """
+    out = []
+    for name, backend in _backends():
+        slow = backend == getattr(cv2, "CAP_MSMF", -1)
+        wait = 5.0 if slow else 2.5
+        for mjpg, set_fps in ((True, True), (False, True), (False, False)):
+            out.append((backend, name, mjpg, set_fps, wait))
+    return out
+
+
+def open_webcam(index: int, cfg: CameraConfig, log: list[str] | None = None):
+    """Tenta backend × formato até achar um que entregue imagem a um FPS decente.
+
+    Retorna (cap, nome_do_backend, escura) ou None. Se nenhum for bom, reabre o
+    melhor que encontrou (com imagem antes de escuro; depois o de maior FPS).
+
+    Cada tentativa é fechada antes da próxima: abrir o mesmo dispositivo uma
+    segunda vez "rouba" o stream do primeiro handle, que passa a entregar nada
+    (tela preta a ~0 FPS). Por isso a melhor é reaberta no fim em vez de guardada.
+    """
+    log = log if log is not None else []
+    best, best_key = None, None
+    stuck: set[int] = set()
+    for backend, name, mjpg, set_fps, wait in _attempts():
+        if backend in stuck:
+            continue
+        label = f"{name} {'MJPG' if mjpg else 'padrão'}{'' if set_fps else ' sem FPS'}"
+        r = _try_open(index, backend, cfg, mjpg, set_fps, wait)
+        if r is None:
+            log.append(f"câmera {index} · {label}: não abriu / sem quadros")
+            continue
+        cap, dark, fps = r
+        log.append(f"câmera {index} · {label}: {'PRETA' if dark else 'imagem'} · {fps:.1f} fps")
+        if not dark and fps >= MIN_FPS:
+            return cap, name, False
+        cap.release()
+        if dark and fps < 2.0:
+            # Driver devolvendo o mesmo buffer zerado: os outros formatos dele
+            # costumam dar o mesmo e cada tentativa custa segundos. Pula para o próximo.
+            stuck.add(backend)
+        key = (not dark, fps)
+        if best_key is None or key > best_key:
+            best, best_key = (backend, name, mjpg, set_fps, wait), key
+    if best is None:
         return None
-    name, backend, mjpg = fallback
-    r = _try_open(index, backend, cfg, mjpg)
+    backend, name, mjpg, set_fps, wait = best
+    r = _try_open(index, backend, cfg, mjpg, set_fps, wait)
     if r is None:
         return None
-    cap, is_black = r
-    return cap, name, is_black
+    cap, dark, fps = r
+    log.append(f"câmera {index} · usando a melhor: {name} · {'PRETA' if dark else 'imagem'} · {fps:.1f} fps")
+    return cap, name, dark
+
+
+CAMERA_LOG = ROOT / "logs" / "camera.txt"
+
+
+def write_camera_log(lines: list[str]) -> None:
+    """Mostra no terminal e anexa em logs/camera.txt as tentativas de abrir a câmera
+    (o que cada backend/formato entregou), para diagnosticar câmera preta em outro PC."""
+    if not lines:
+        return
+    for line in lines:
+        print(f"[camera] {line}")
+    try:
+        CAMERA_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with CAMERA_LOG.open("a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
+            f.writelines(f"  {line}\n" for line in lines)
+    except OSError:
+        pass
 
 
 def camera_names() -> list[str]:

@@ -93,6 +93,10 @@ PROBLEMAS COMUNS
 - Imagem preta: o Quiro testa sozinho outros formatos e drivers da câmera e,
   se ela continuar preta, avisa e passa para outra. Confira também se a lente
   não está tampada e se a câmera não está aberta em outro programa.
+- Imagem preta com 0 ou 1 FPS: confira em Configurações > Privacidade e
+  segurança > Câmera se "Permitir que aplicativos da área de trabalho acessem a
+  câmera" está ligado. O arquivo logs\camera.txt mostra o que cada driver e
+  formato da câmera entregou; mande esse arquivo se o problema continuar.
 - Swipe difícil de disparar: rode com --swipe-velocity 0.8 --swipe-displacement 0.15
 - Swipe disparando sozinho: rode com --swipe-velocity 1.2 --swipe-displacement 0.22
 - Pinça ativando ou soltando na hora errada: --pinch-on 0.3 --pinch-off 0.4
